@@ -1731,13 +1731,27 @@
     reader.readAsText(file);
   }
 
-  // 自動トリミング＆上下分割対応・高解像度PNG書き出し
-  function exportPNG() {
+  // 書き出し用SVGデータ（PNG / SVG / HTML埋め込み共通）を生成
+  function buildExportData() {
+    // 書き出し画像に選択中の青い点線枠が写り込まないよう一時的に選択解除してクローン
+    const prevSelected = selected;
+    if (prevSelected) {
+      selected = null;
+      renderCanvas();
+    }
+
     const exportRoot = document.getElementById("export-root");
     const bbox = exportRoot.getBBox();
+    const clone = exportRoot.cloneNode(true);
+
+    if (prevSelected) {
+      selected = prevSelected;
+      renderCanvas();
+    }
+
     if (bbox.width === 0 || bbox.height === 0) {
       showToast("書き出す部品がありません。");
-      return;
+      return null;
     }
 
     const pad = 28;
@@ -1771,30 +1785,82 @@
     }
 
     const bg = document.getElementById("select-export-bg").value;
-    const clone = exportRoot.cloneNode(true);
     const bgRect = bg !== "transparent"
       ? `<rect x="${vx}" y="${vy}" width="${vw}" height="${vh}" fill="${bg}" />`
       : "";
 
-    const svgStr = `
-      <svg xmlns="http://www.w3.org/2000/svg" width="${vw}" height="${vh}" viewBox="${vx} ${vy} ${vw} ${vh}">
-        <style>
-          text { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Hiragino Sans", "Noto Sans JP", sans-serif; }
-        </style>
-        ${bgRect}
-        ${clone.innerHTML}
-      </svg>
-    `;
+    // 外部HTMLの他のSVGに影響を与えないよう、<style>ではなくインラインのfont-family属性で指定
+    const fontFamily = "-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Hiragino Sans', 'Noto Sans JP', sans-serif";
+    const innerContent = `${bgRect}${clone.innerHTML}`;
 
+    // 単体SVGファイル＆PNG変換用
+    const svgStandalone = `<?xml version="1.0" encoding="UTF-8"?>\n<svg xmlns="http://www.w3.org/2000/svg" width="${Math.ceil(vw)}" height="${Math.ceil(vh)}" viewBox="${vx} ${vy} ${vw} ${vh}" font-family="${fontFamily}">${innerContent}</svg>`;
+
+    // HTML資料へ直接貼り付けて使えるレスポンシブSVGコード
+    const svgEmbed = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${vx} ${vy} ${vw} ${vh}" role="img" aria-label="Raspberry Pi Pico 実体配線図" font-family="${fontFamily}" style="width:100%;height:auto;max-width:${Math.ceil(vw)}px;display:block;margin:0 auto;">${innerContent}</svg>`;
+
+    return { vx, vy, vw, vh, fileSuffix, svgStandalone, svgEmbed };
+  }
+
+  function triggerDownload(blob, filename) {
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = filename;
+    a.click();
+    URL.revokeObjectURL(url);
+  }
+
+  // 選択された形式（PNG / SVG / HTML）で書き出し
+  function exportSelectedFormat() {
+    const data = buildExportData();
+    if (!data) return;
+
+    const format = document.getElementById("select-export-format").value;
+
+    if (format === "svg") {
+      const blob = new Blob([data.svgStandalone], { type: "image/svg+xml;charset=utf-8" });
+      triggerDownload(blob, `pico-wiring-diagram${data.fileSuffix}.svg`);
+      showToast("SVGファイルを書き出しました！");
+      return;
+    }
+
+    if (format === "html") {
+      const htmlDoc = `<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Pico 実体配線図</title>
+  <style>
+    body { margin: 0; padding: 16px; display: flex; justify-content: center; align-items: center; min-height: 100vh; box-sizing: border-box; background: transparent; }
+    .pico-diagram-wrap { width: 100%; max-width: ${Math.ceil(data.vw)}px; }
+  </style>
+</head>
+<body>
+  <!-- ▼ HTML資料に直接埋め込む場合は、この <div class="pico-diagram-wrap">〜</div>（または中の <svg>〜</svg>）をコピーして貼り付けてください ▼ -->
+  <div class="pico-diagram-wrap">
+    ${data.svgEmbed}
+  </div>
+  <!-- ▲ ここまで ▲ -->
+</body>
+</html>`;
+      const blob = new Blob([htmlDoc], { type: "text/html;charset=utf-8" });
+      triggerDownload(blob, `pico-wiring-diagram${data.fileSuffix}.html`);
+      showToast("HTMLファイルを書き出しました！");
+      return;
+    }
+
+    // PNG（高解像度 2.5x）
     const img = new Image();
-    const svgBlob = new Blob([svgStr], { type: "image/svg+xml;charset=utf-8" });
+    const svgBlob = new Blob([data.svgStandalone], { type: "image/svg+xml;charset=utf-8" });
     const url = URL.createObjectURL(svgBlob);
 
     img.onload = () => {
       const scale = 2.5;
       const canvas = document.createElement("canvas");
-      canvas.width = Math.ceil(vw * scale);
-      canvas.height = Math.ceil(vh * scale);
+      canvas.width = Math.ceil(data.vw * scale);
+      canvas.height = Math.ceil(data.vh * scale);
       const ctx = canvas.getContext("2d");
       ctx.scale(scale, scale);
       ctx.drawImage(img, 0, 0);
@@ -1802,10 +1868,41 @@
 
       const a = document.createElement("a");
       a.href = canvas.toDataURL("image/png");
-      a.download = `pico-wiring-diagram${fileSuffix}.png`;
+      a.download = `pico-wiring-diagram${data.fileSuffix}.png`;
       a.click();
+      showToast("PNG画像を書き出しました！");
     };
     img.src = url;
+  }
+
+  // HTML資料に直接貼り付けられるレスポンシブSVGコードをクリップボードへコピー
+  async function copyEmbedCode() {
+    const data = buildExportData();
+    if (!data) return;
+
+    try {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        await navigator.clipboard.writeText(data.svgEmbed);
+      } else {
+        throw new Error("clipboard API unavailable");
+      }
+      showToast("HTML埋込用SVGコードをコピーしました！そのままHTMLへ貼り付けられます。", 3500);
+    } catch (_) {
+      // 非HTTPS環境等向けのフォールバックコピー
+      const ta = document.createElement("textarea");
+      ta.value = data.svgEmbed;
+      ta.style.position = "fixed";
+      ta.style.opacity = "0";
+      document.body.appendChild(ta);
+      ta.select();
+      try {
+        document.execCommand("copy");
+        showToast("HTML埋込用SVGコードをコピーしました！そのままHTMLへ貼り付けられます。", 3500);
+      } catch (err) {
+        showToast("コピーに失敗しました。「形式: SVG」または「HTML」で書き出してください。", 4000);
+      }
+      document.body.removeChild(ta);
+    }
   }
 
   function syncToolbarFromState() {
@@ -1835,7 +1932,8 @@
   document.getElementById("palette-wire-btn").addEventListener("click", () => setMode("wire"));
   document.getElementById("palette-annotate-btn").addEventListener("click", () => setMode("annotate"));
   document.getElementById("btn-save-json").addEventListener("click", exportJSON);
-  document.getElementById("btn-export-png").addEventListener("click", exportPNG);
+  document.getElementById("btn-export-file").addEventListener("click", exportSelectedFormat);
+  document.getElementById("btn-copy-embed").addEventListener("click", copyEmbedCode);
 
   document.getElementById("select-board-rows").addEventListener("change", (e) => {
     setBoardRows(Number(e.target.value));

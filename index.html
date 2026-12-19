@@ -83,7 +83,13 @@
         <option value="#ffffff">背景: 白</option>
         <option value="#f1f5f9">背景: 薄グレー</option>
       </select>
-      <button id="btn-export-png" class="btn btn-primary">PNG書き出し</button>
+      <select id="select-export-format" title="ダウンロードするファイル形式を選択">
+        <option value="png" selected>形式: PNG (.png)</option>
+        <option value="svg">形式: SVG (.svg)</option>
+        <option value="html">形式: HTML (.html)</option>
+      </select>
+      <button id="btn-export-file" class="btn btn-primary">書き出し</button>
+      <button id="btn-copy-embed" class="btn" title="HTML資料に直接貼り付けられるレスポンシブSVGコードをコピー">📋 HTML埋込コピー</button>
     </div>
   </header>
 
